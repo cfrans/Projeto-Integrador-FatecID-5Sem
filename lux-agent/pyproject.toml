@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lux-agent"
 version = "0.1.0"
-description = "Lux Agent diagnostics, authenticated polling and ping processing"
+description = "Lux Agent: pairing, reports and parental commands over authenticated polling"
 requires-python = ">=3.12"
 
 [project.scripts]

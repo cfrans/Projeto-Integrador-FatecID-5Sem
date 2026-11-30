@@ -5,6 +5,7 @@ import os
 import pwd
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -22,6 +23,7 @@ CONFIG_DIR = "/etc/lux-agent"
 ENV_FILE = f"{CONFIG_DIR}/agent.env"
 CREDENTIAL_FILE = f"{CONFIG_DIR}/credential"
 CA_FILE = f"{CONFIG_DIR}/ca.pem"
+STATE_DIR = "/var/lib/lux-agent/state"
 SERVICE_USER = "lux-agent"
 SERVICE_UNIT = "lux-agent.service"
 HELPER_PATH = "/opt/lux-agent/lux-agent-pair-helper"
@@ -83,6 +85,13 @@ def write_credential(path: str, credential: str, uid: int, gid: int) -> None:
         os.close(directory_fd)
 
 
+def discard_journal(state_dir: str) -> None:
+    try:
+        shutil.rmtree(state_dir)
+    except FileNotFoundError:
+        pass
+
+
 def has_active_association(associations: list[dict[str, Any]]) -> bool:
     return any(item["revokedAt"] is None for item in associations)
 
@@ -118,7 +127,7 @@ def post_session(endpoint: str, credential: str | None, ca_file: str | None,
 
 
 def start_session(origin: str, ca_file: str | None, credential_file: str, uid: int, gid: int,
-                  name: str, managed_user: str) -> tuple[str, dict[str, str]]:
+                  name: str, managed_user: str, state_dir: str) -> tuple[str, dict[str, str]]:
     credential = load_credential(credential_file, owner_uid=uid) if os.path.lexists(credential_file) else None
     if credential is not None:
         try:
@@ -133,6 +142,7 @@ def start_session(origin: str, ca_file: str | None, credential_file: str, uid: i
             return credential, post_session(origin + "/agent/pairing-sessions", credential, ca_file)
     credential = generate_credential()
     write_credential(credential_file, credential, uid, gid)
+    discard_journal(state_dir)
     return credential, post_session(origin + "/agent/registrations", None, ca_file, {
         "credentialHash": credential_hash(credential), "name": name, "managedUser": managed_user,
     })
@@ -180,7 +190,7 @@ def run_helper(output: TextIO = sys.stdout) -> int:
         ca_file = CA_FILE if os.path.isfile(CA_FILE) else None
         try:
             credential, session = start_session(
-                origin, ca_file, CREDENTIAL_FILE, service.pw_uid, service.pw_gid, name, managed_user,
+                origin, ca_file, CREDENTIAL_FILE, service.pw_uid, service.pw_gid, name, managed_user, STATE_DIR,
             )
         except AlreadyPaired:
             emit(output, "already-paired")
@@ -200,7 +210,7 @@ def run_helper(output: TextIO = sys.stdout) -> int:
         emit(output, "error", message=str(error))
         return error.code
     except OSError:
-        emit(output, "error", message="Falha ao gravar a credencial ou reiniciar o serviço.")
+        emit(output, "error", message="Falha ao gravar a credencial, descartar o diário ou reiniciar o serviço.")
         return 1
     except KeyboardInterrupt:
         emit(output, "error", message="Pareamento interrompido.")

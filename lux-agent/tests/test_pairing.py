@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from lux_agent import pairing
 from lux_agent.errors import DiagnosticError
+from lux_agent.journal import CommandJournal
 
 TOKEN = "t" * 43
 URI = f"piplup://pair?token={TOKEN}"
@@ -77,6 +78,7 @@ class PairingTestCase(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.dir = Path(directory.name)
         self.credential_file = self.dir / "credential"
+        self.state_dir = self.dir / "state"
         self.uid, self.gid = os.getuid(), os.getgid()
 
     def write_existing(self) -> str:
@@ -88,6 +90,7 @@ class PairingTestCase(unittest.TestCase):
     def start(self):
         return pairing.start_session(
             self.backend.origin, None, str(self.credential_file), self.uid, self.gid, "lux-pc", "crianca",
+            str(self.state_dir),
         )
 
 
@@ -136,6 +139,50 @@ class StartSessionTests(PairingTestCase):
         self.assertNotEqual(credential, old)
         self.assertEqual(self.credential_file.read_text(), credential)
         self.assertEqual(self.backend.paths(), ["GET /agent/associations", "POST /agent/registrations"])
+
+    def test_new_credential_discards_journal_of_the_refused_one(self):
+        old = self.write_existing()
+        with CommandJournal(str(self.state_dir), self.backend.origin, old) as journal:
+            journal.prepare("command", "claim")
+        self.backend.routes[("GET", "/agent/associations")] = [(401, {})]
+        self.backend.routes[("POST", "/agent/registrations")] = [(201, session_body())]
+        credential, _ = self.start()
+        with CommandJournal(str(self.state_dir), self.backend.origin, credential) as journal:
+            self.assertEqual(journal.pending(), [])
+
+    def test_interrupted_registration_recovers_on_next_pairing(self):
+        old = self.write_existing()
+        CommandJournal(str(self.state_dir), self.backend.origin, old).close()
+        self.backend.routes[("GET", "/agent/associations")] = [(401, {})]
+        self.backend.routes[("POST", "/agent/registrations")] = [(201, session_body())]
+        with patch("lux_agent.pairing.shutil.rmtree", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                self.start()
+        self.assertNotIn("POST /agent/registrations", self.backend.paths())
+        credential, _ = self.start()
+        CommandJournal(str(self.state_dir), self.backend.origin, credential).close()
+
+    def test_journal_symlink_is_not_followed(self):
+        target = self.dir / "target"
+        target.mkdir()
+        (target / "file").write_text("keep")
+        self.state_dir.symlink_to(target)
+        with self.assertRaises(OSError):
+            self.start()
+        self.assertEqual((target / "file").read_text(), "keep")
+
+    def test_kept_credential_keeps_journal(self):
+        old = self.write_existing()
+        with CommandJournal(str(self.state_dir), self.backend.origin, old) as journal:
+            journal.prepare("command", "claim")
+        self.backend.routes[("GET", "/agent/associations")] = [(200, [REVOKED])]
+        self.backend.routes[("POST", "/agent/pairing-sessions")] = [(201, session_body())]
+        self.start()
+        self.backend.routes[("GET", "/agent/associations")] = [(503, {})]
+        with self.assertRaises(DiagnosticError):
+            self.start()
+        with CommandJournal(str(self.state_dir), self.backend.origin, old) as journal:
+            self.assertEqual(len(journal.pending()), 1)
 
     def test_valid_credential_without_active_association_opens_session(self):
         old = self.write_existing()
@@ -220,7 +267,7 @@ class HelperTests(PairingTestCase):
         service = pwd.struct_passwd(("lux-agent", "x", self.uid, self.gid, "", "/nonexistent", "/usr/sbin/nologin"))
         output = io.StringIO()
         with patch.multiple(pairing, ENV_FILE=str(env_file), CREDENTIAL_FILE=str(self.credential_file),
-                            CA_FILE=str(self.dir / "ca.pem"), WAIT_INTERVAL=0), \
+                            CA_FILE=str(self.dir / "ca.pem"), STATE_DIR=str(self.state_dir), WAIT_INTERVAL=0), \
                 patch("lux_agent.pairing.os.geteuid", return_value=0), \
                 patch("lux_agent.pairing.pwd.getpwnam", return_value=service), \
                 patch("lux_agent.pairing.backend_endpoint", side_effect=lambda url, _: url + "/agent/associations"), \

@@ -22,14 +22,14 @@ def add_backend_arguments(parser: argparse.ArgumentParser, *, polling: bool = Fa
 
 
 def create_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="lux-agent", description="Diagnóstico e polling do Lux Agent.")
+    parser = argparse.ArgumentParser(prog="lux-agent", description="Pareamento, polling e diagnóstico do Lux Agent.")
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check-backend", help="Valida uma vez a comunicação autenticada", description="Valida uma vez a comunicação autenticada do Lux Agent.")
     add_backend_arguments(check)
     check.set_defaults(handler=run_check_backend)
-    poll = commands.add_parser("poll", help="Consulta vínculos e processa ping com diário explícito", description="Consulta periodicamente os vínculos do próprio computador, sem alterá-los.")
+    poll = commands.add_parser("poll", help="Consulta vínculos, envia relatórios e executa comandos", description="Consulta periodicamente os vínculos do próprio computador, sem alterá-los. Com --state-dir, executa comandos e, com relatório, o envia.")
     add_backend_arguments(poll, polling=True)
-    poll.add_argument("--state-dir", help="Ativa agent.ping com diário em diretório privado 0700")
+    poll.add_argument("--state-dir", help="Ativa comandos e relatórios com diário em diretório privado 0700")
     poll.add_argument("--managed-user", help="Conta infantil (não sudo) que recebe parental.app_filter.set")
     report = poll.add_mutually_exclusive_group()
     report.add_argument("--report-file", help="Arquivo JSON de relatório validado para envio autenticado")
