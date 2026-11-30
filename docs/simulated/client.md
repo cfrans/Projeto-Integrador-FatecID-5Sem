@@ -6,7 +6,7 @@ O cabeçalho e o favicon usam os dois pinguins do `PenguinLogo` do mobile, com a
 
 ## Executar
 
-Siga primeiro o [passo 3A do README](../../README.md#3a-recomendado-no-windows-mysql-no-docker-e-backend-pelo-npm): MySQL saudável **antes** de aplicar migrations, gerar o Prisma Client e iniciar o backend. Use `NODE_ENV=development` e uma conta criada pelo seed. Para client e celular, siga os passos 4 e 5 do mesmo guia.
+Siga primeiro o [passo 3A da instalação](../setup.md#3a-recomendado-no-windows-mysql-no-docker-e-backend-pelo-npm): MySQL saudável **antes** de aplicar migrations, gerar o Prisma Client e iniciar o backend. Use `NODE_ENV=development` e uma conta criada pelo seed. Para client e celular, siga os passos 4 e 5 do mesmo guia.
 
 Em outro terminal, com Node 24.15+ na linha 24:
 
@@ -20,7 +20,7 @@ npm start
 2. No app, faça login e escolha **Adicionar computador**. Leia o QR mostrado pelo client e confirme o vínculo; o QR expira em cinco minutos e pode ser renovado no client.
 3. O PC aparece em **Computadores**. Abra **Restrições** no cartão e altere os controles. Um único PC pareado é selecionado automaticamente; com vários, escolha no seletor compartilhado.
 4. O client consulta a API a cada dois segundos, reflete a revisão e confirma sua aplicação simulada. O app diferencia salvamento, espera pelo client e confirmação.
-5. Escolha um dos 14 apps do catálogo com logos locais e envie um pedido de instalação pelo client e decida na aba **Instalação** do app. A decisão aparece no client; nenhum programa é instalado.
+5. Escolha um dos 14 apps do catálogo, envie o pedido de instalação pelo client e decida na aba **Instalação** do app. A decisão aparece no client; nenhum programa é instalado.
 
 A senha e o JWT usados no cadastro não são persistidos. A credencial individual fica no arquivo local ignorado `simulated-client/.state/identity.json`, nunca no navegador ou QR. A identidade e o inventário demonstrativo são reutilizados após reiniciar o programa; as configurações permanecem no backend. Proteja esse arquivo com as permissões da conta local. O programa usa modos `0700`/`0600` onde suportados; no Windows, a proteção depende das ACLs da pasta.
 
@@ -48,7 +48,7 @@ Falhas na API preservam a identidade local e não são apresentadas como exclus�
 
 PowerShell: `$env:PIPLUP_API_URL = 'http://127.0.0.1:3000'` antes de `npm start`. O celular usa a URL LAN da API descrita em [Mobile](../mobile/app.md); ele não acessa a porta local do client. Ao trocar a origem do backend, use outro arquivo de estado para não enviar a identidade ao servidor errado.
 
-Fechar somente a aba do navegador mantém o programa rodando. Ctrl+C no terminal interrompe a sincronização. Sem o client, alterações ficam pendentes; não há fila de ações no celular. A cada consulta, o client envia um heartbeat autenticado: a presença é online por até 15 segundos desde o último contato e depois offline. Antes do primeiro contato fica não validada. Home/lista consultam a cada cinco segundos; restrições a cada dois. Esse estado comprova comunicação do simulador, não funcionamento de um PC real ou do GNOME. A confirmação de aplicação e seu horário são independentes da presença.
+Fechar somente a aba do navegador mantém o programa rodando. Ctrl+C no terminal interrompe a sincronização. Sem o client, alterações ficam pendentes; não há fila de ações no celular. A cada consulta, o client envia um heartbeat autenticado: a presença é online por até 15 segundos desde o último contato e depois offline. Antes do primeiro contato fica não validada. Home/lista consultam a cada cinco segundos; restrições a cada dois. A presença indica a comunicação do client. A confirmação de aplicação e seu horário são independentes da presença.
 
 Revogar o vínculo no app retira o acesso, e o client descarta as configurações daquele vínculo na próxima consulta. Um novo pareamento começa com configurações padrão e sem decisões do responsável anterior. Se a identidade for invalidada administrativamente, o client interrompe as consultas; use uma nova identidade/arquivo de estado após o reprovisionamento. Revogação não altera políticas de um sistema operacional real.
 
@@ -56,7 +56,7 @@ Revogar o vínculo no app retira o acesso, e o client descarta as configuraçõe
 
 As respostas de estado incluem `connection: { status, lastSeen }`; leitura pelo responsável não renova a presença. Heartbeats de vínculos antigos são rejeitados. O servidor usa seu próprio horário.
 
-Os endpoints abaixo recusam execução fora de `development`/`test` e exigem dispositivo `isDemo: true`, identidade válida e vínculo ativo; a criação exige JWT de responsável. Exceção: `GET`/`PATCH /simulation/devices/:id` também atendem computador real pareado em qualquer ambiente, e nele cada revision gera um [comando parental](../lux/agent-protocol.md#comandos-parentais-contrato). Os endpoints reais de pareamento e autenticação foram reutilizados.
+Os endpoints abaixo recusam execução fora de `development`/`test` e exigem dispositivo `isDemo: true`, identidade válida e vínculo ativo; a criação exige JWT de responsável. Exceção: `GET`/`PATCH /simulation/devices/:id` também atendem computador real pareado em qualquer ambiente, e nele cada revision gera um [comando parental](../lux/agent-protocol.md#comandos-parentais-contrato). Pareamento e autenticação usam os mesmos endpoints do computador real.
 
 | Endpoint | Autenticação e finalidade |
 | --- | --- |
@@ -68,11 +68,11 @@ Os endpoints abaixo recusam execução fora de `development`/`test` e exigem dis
 | `POST /agent/simulation/heartbeat` | Mesma credencial; `{ associationId }`; registra contato no vínculo ativo sem confirmar configurações |
 | `PUT /agent/simulation` | Mesma credencial; `{ associationId, revision, applications, installationRequests }`; publica relatório e confirma a revisão |
 
-`SimulationState` é a única tabela nova, ligada ao vínculo, contendo `settings`, `revision`, `appliedRevision`, `appliedAt` e `lastSeenAt`. As configurações são `blockBrowsers`, `allowedBrowsers`, `blockInstallation`, `ageRating`, `applicationRules` e `installationDecisions`. Mapas são mesclados por chave, validados e limitados; aplicações e pedidos devem pertencer ao inventário recebido. As idades aceitas são `L`, `10`, `12`, `16` e `18`.
+`SimulationState`, ligada ao vínculo, contém `settings`, `revision`, `appliedRevision`, `appliedAt` e `lastSeenAt`. As configurações são `blockBrowsers`, `allowedBrowsers`, `blockInstallation`, `ageRating`, `applicationRules` e `installationDecisions`. Mapas são mesclados por chave, validados e limitados; aplicações e pedidos devem pertencer ao inventário recebido. As idades aceitas são `L`, `10`, `12`, `16` e `18`.
 
-O relatório reutiliza `InstalledApplication`, `InstallationRequest` e os marcadores de relatório de `Device`. Atualização e confirmação são transacionais, usando o mesmo lock de computador do pareamento/revogação. Revisão ou vínculo antigo retorna `409`, sem substituir relatórios; recurso sem acesso retorna `404`; falha operacional retorna `503`. Reenviar a mesma revisão não duplica registros. Uma confirmação vale exclusivamente para a simulação, sem comprovar aplicação Linux.
+O relatório reutiliza `InstalledApplication`, `InstallationRequest` e os marcadores de relatório de `Device`. Atualização e confirmação são transacionais, usando o mesmo lock de computador do pareamento/revogação. Revisão ou vínculo antigo retorna `409`, sem substituir relatórios; recurso sem acesso retorna `404`; falha operacional retorna `503`. Reenviar a mesma revisão não duplica registros. Uma confirmação vale exclusivamente para a simulação.
 
-Este contrato de estado demonstrativo é separado da [protocolo de comandos do Agent real](../lux/agent-protocol.md). O Agent Python e sua leitura malcontent foram preservados.
+Este contrato é separado do [protocolo de comandos do Agent real](../lux/agent-protocol.md).
 
 ## Verificações
 

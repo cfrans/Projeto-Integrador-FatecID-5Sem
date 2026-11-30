@@ -6,7 +6,7 @@ actor "Responsável" as Guardian
 actor "Usuário do PC\nsimulado" as Child
 actor "Client simulado" as Client
 
-rectangle "piplup — MVP acadêmico" {
+rectangle "PIPLUP — MVP acadêmico" {
   usecase "UC01 — Criar conta e\nautenticar responsável" as UC01
   usecase "UC02 — Validar e consumir\npareamento temporário" as UC02
   usecase "UC03 — Consultar PCs e\nrevogar vínculo" as UC03
@@ -41,9 +41,5 @@ note bottom of UC02
   Responsável autenticado, token de uso único,
   validade de 5 minutos e um vínculo ativo por PC.
   A leitura física pela câmera exige teste em aparelho.
-end note
-note bottom of Report
-  Confirmação válida somente no simulador.
-  Aplicação de políticas no Lux fica fora deste MVP.
 end note
 @enduml

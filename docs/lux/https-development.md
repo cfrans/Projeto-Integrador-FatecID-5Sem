@@ -8,7 +8,7 @@ Alternativas: TLS diretamente no NestJS exigiria mudar sua inicialização e con
 
 ## Preparação
 
-Requisitos: backend/MySQL preparados conforme o [README](../../README.md), Docker Compose v2, OpenSSL 3, Python 3.12+ no Linux e SSH para o Lux. Execute na raiz do repositório, em Bash. Confira os serviços antes de iniciá-los; não reinicie ou interrompa serviços compartilhados para este teste.
+Requisitos: backend/MySQL preparados conforme o [guia de instalação](../setup.md), Docker Compose v2, OpenSSL 3, Python 3.12+ no Linux e SSH para o Lux. Execute na raiz do repositório, em Bash. Confira os serviços antes de iniciá-los; não reinicie ou interrompa serviços compartilhados para este teste.
 
 ```bash
 docker compose config --quiet

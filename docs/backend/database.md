@@ -1,120 +1,130 @@
 # Banco de dados
 
-O banco é MySQL 8.4, executado em Docker ou instalado localmente/em um servidor de desenvolvimento acessível. Os dois modos usam o mesmo schema e migrations Prisma. Mobile e Lux Agent não recebem credenciais MySQL. O schema contém Guardian para autenticação e Device para registros associados ao escopo de acesso de um responsável. Fixtures legadas não comprovam pareamento. A infraestrutura de identidade e vínculo está descrita abaixo; associação na API não comprova presença online nem integração Linux.
+MySQL 8.4, em Docker, local ou em servidor acessível, com o mesmo schema e as mesmas migrations Prisma. Só o backend acessa o banco: mobile e Lux Agent não recebem credenciais MySQL.
+
+## Modelos
+
+Definidos em `backend/prisma/schema.prisma`; os identificadores são UUID.
+
+| Modelo | O que guarda | Regra principal |
+| --- | --- | --- |
+| `Guardian` | Conta do responsável, hashes da senha e da resposta de segurança, `tokenVersion` | Email único |
+| `Device` | Computador, usuário gerenciado, responsável atual, `isDemo` e marcadores de relatório | `guardianId` opcional; o nome não é único |
+| `AgentIdentity` | Hash da credencial, revogação e último contato do Agent | Uma por computador; hash único |
+| `PairingSession` | Hash do token, prazo, consumo, revogação e alvo | Hash único; exatamente um alvo |
+| `DeviceAssociation` | Histórico de vínculos entre responsável e computador | Um vínculo ativo por computador |
+| `InstalledApplication` | Inventário de aplicativos do computador | Único por computador e `sourceId` |
+| `InstallationRequest` | Pedidos de instalação e sua decisão | Único por computador e `sourceId` |
+| `AgentReport` | Recibo de cada relatório: hash, horários e contagens | Único por computador e `reportId` |
+| `AgentCommand` | Intenção, prazos, reserva e resultado do comando | Único por vínculo e `requestId`, e por computador e `claimId` |
+| `ParentalPolicy` | Política desejada, aplicada e observada | Uma por vínculo |
+| `SimulationState` | Configurações e revisão do computador simulado ou real; confirmação e presença do simulado | Um por vínculo |
 
 ## Com Docker
 
-O `docker-compose.yml` da raiz inicia NestJS e MySQL e guarda os dados no volume nomeado `mysql_data`. MySQL é publicado em `127.0.0.1:${MYSQL_PORT}`; a API é publicada na rede do host. Copie `.env.example` para `.env`, preencha as credenciais locais e use:
+Comandos no [guia de instalação](../setup.md#3b-alternativa-mysql-e-backend-no-docker); portas e inicialização em [Backend](api.md#executar-com-docker).
 
-```bash
-docker compose config --quiet
-docker compose up -d
-docker compose ps
-```
-
-`docker compose down` para os containers sem remover o volume. A imagem oficial do MySQL aplica `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` e `MYSQL_ROOT_PASSWORD` somente quando o diretório de dados está vazio; mudar `.env` após inicializar o volume não altera as contas ou o banco já existentes.
-
-O backend espera MySQL saudável, gera Prisma Client e aplica as migrations pendentes em cada inicialização. Dentro do container usa `mysql:3306`; no host, NestJS e a CLI Prisma usam `MYSQL_HOST`/`MYSQL_PORT` da mesma `.env`. Não é necessário alternar manualmente o endereço ao trocar de modo. O volume guarda os dados entre reinícios; não o remova para resolver falhas de autenticação ou migrations.
+- **Dados:** ficam no volume `mysql_data`. `docker compose down` não o remove.
+- **Credenciais:** a imagem aplica as variáveis `MYSQL_*` só quando o diretório de dados está vazio. Mudar a `.env` depois não altera contas nem banco; não remova o volume para resolver isso.
+- **Endereço:** `mysql:3306` no container; `MYSQL_HOST` e `MYSQL_PORT` no host.
 
 ## Sem Docker
 
-Instale/inicie MySQL 8.4 ou obtenha os dados de um servidor de desenvolvimento. Para um banco local novo, entre como administrador com `mysql -u root -p` (ou o método administrativo da instalação) e execute uma vez, substituindo a senha:
-
-```sql
-CREATE DATABASE piplup CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-CREATE USER 'piplup_app'@'localhost' IDENTIFIED BY '<senha_local>';
-GRANT ALL PRIVILEGES ON piplup.* TO 'piplup_app'@'localhost';
-```
-
-Use esses mesmos banco, usuário e senha na `.env` da raiz, com `MYSQL_HOST=127.0.0.1` e a porta configurada (padrão `3306`). Não use root na aplicação. Se banco/conta já existirem, use as credenciais provisionadas em vez de repetir a criação. Para um servidor remoto ou MySQL no Windows acessado pelo WSL com NAT, o administrador deve permitir a conexão da origem correta; `'localhost'` não autoriza qualquer computador. Transporte remoto seguro ainda exige configuração específica do driver; não exponha MySQL sem ela. Consulte [contas MySQL 8.4](https://dev.mysql.com/doc/refman/8.4/en/creating-accounts.html) e [Backend](api.md).
-
-Em `backend/`:
-
-```bash
-npm install
-npm run prisma:generate
-npm run prisma:migrate:deploy
-npx prisma migrate status
-npm run start:dev
-```
-
-`/health` verifica o acesso real ao banco; HTTP 200 com `database: "ok"` confirma a consulta. Aplicar migrations e gerar o client não dependem de Docker. `MYSQL_ROOT_PASSWORD` é apenas para inicializar a imagem Docker e pode ficar vazio neste modo.
+- **Banco e conta:** criados pelo [guia de instalação](../setup.md#3c-alternativa-sem-docker). A aplicação não usa root.
+- **Acesso remoto:** o administrador libera a origem da conexão, porque `'localhost'` não autoriza outros computadores. Vale também para MySQL no Windows acessado pelo WSL com NAT ([contas MySQL](https://dev.mysql.com/doc/refman/8.4/en/creating-accounts.html)).
+- **Transporte:** conexão remota exige TLS ou chave confiável ([Backend](api.md#desenvolvimento-no-host)).
 
 ## Prisma e SQL
 
-### Contrato de persistência do pareamento
+- **Acesso padrão:** Prisma. SQL direto fica para locks, verificação da conexão e [objetos SQL](#objetos-sql-programáveis), com consultas parametrizadas.
+- **Versionamento:** o que o schema Prisma não expressa fica no SQL das migrations; evite alterações manuais.
+- **Aplicar:** `npm run prisma:migrate:deploy` em `backend/`, ou a inicialização do Compose. Não exige shadow database.
+- **Client:** `npm run prisma:generate` gera código ignorado pelo Git, sem alterar o banco.
 
-O MVP permite um responsável ativo por dispositivo, representado por `Device.guardianId`. Esse campo é opcional para computadores provisionados ainda sem responsável; fixtures existentes conservam seu vínculo demonstrativo. O provisionamento de identidade não atribui um responsável automaticamente.
+### Criar migration
 
-O pareamento acrescenta `AgentIdentity` (uma identidade por dispositivo, hash único de credencial e revogação), `PairingSession` (hash único do token, criação, expiração, consumo, revogação e o alvo: `deviceId` de um computador existente ou, no autorregistro, `registrationDeviceId`, `registrationCredentialHash`, `registrationName` e `registrationManagedUser`) e `DeviceAssociation` (histórico do responsável, dispositivo, criação e revogação). Segredos aleatórios de alta entropia são armazenados por hash SHA-256; o token em texto aparece somente na resposta de criação da sessão. A validade é de cinco minutos, sem extensão na validação.
+Use um banco exclusivo de desenvolvimento. O Prisma cria e remove bancos temporários de comparação ([shadow databases](https://www.prisma.io/docs/orm/v7/prisma-migrate/understanding-prisma-migrate/shadow-database)), e a conta da aplicação precisa de permissão para isso.
 
-A CHECK `PairingSession_target_check` exige exatamente um dos alvos; por isso a FK `PairingSession.deviceId` usa `RESTRICT`, e excluir um `Device` exige remover antes suas sessões. Criação de sessão, consumo e revogação são serializados pelo bloqueio da linha do dispositivo, dentro de transações curtas; no autorregistro, o consumo bloqueia a linha da sessão e cria `Device`, `AgentIdentity` e vínculo na mesma transação. O consumo revalida identidade, validade e estado do token após obter o bloqueio, atualiza o token e cria o vínculo na mesma transação. Uma falha desfaz todas as alterações. A revogação retira o responsável ativo e invalida sessões pendentes; uma nova associação exige nova sessão. A consulta de validade não consome o token nem reserva o computador.
+1. Como administrador, conceda as permissões:
 
-`DeviceAssociation.activeDeviceId` é igual ao dispositivo enquanto o vínculo está ativo e fica `NULL` quando revogado. Um índice único permite no máximo um vínculo ativo por computador; a CHECK `DeviceAssociation_active_state_check` impõe a correspondência entre esses campos e `revokedAt`. A CHECK é mantida no SQL versionado porque não é expressa pelo schema Prisma. A relação do histórico com Device usa `RESTRICT` para exclusão e atualização, compatível com essa CHECK no MySQL 8.4. Não remover a CHECK em futuras migrations. O procedimento administrativo e a obrigação de autorização local estão em [Integração Lux](../lux/integration.md).
+   ```sql
+   GRANT CREATE, ALTER, DROP, INDEX, REFERENCES ON `prisma_migrate_shadow_db%`.* TO 'piplup_app'@'localhost';
+   ```
 
-Migrations Prisma são versionadas junto ao código e aplicadas de forma controlada entre ambientes. Prisma é o caminho padrão para acesso e alterações de dados. Os requisitos acadêmicos incluem views, funções, procedures, triggers, transações e tratamento de erros SQL; implemente-os quando os casos de uso e o schema estiverem definidos. SQL direto via Prisma é permitido para esses recursos, com consultas parametrizadas e sem concatenar dados de usuário.
+   No Compose, entre com `docker compose exec mysql mysql -u root -p` e use `'piplup_app'@'%'`. Ajuste o nome se mudou `MYSQL_USER`.
+2. Confira `SHOW VARIABLES LIKE 'partial_revokes';`: o grant por padrão de nome requer `OFF`. Com `ON`, peça ao administrador uma shadow database específica.
+3. Altere o schema e gere o SQL sem aplicar:
 
-`backend/prisma/schema.prisma` define `Guardian` com UUID, email único, nome, hash Argon2id da senha e campos opcionais de pergunta/hash Argon2id da resposta de segurança e `tokenVersion` (inteiro, padrão 0, comparado com o `ver` do JWT para revogar sessões), e `Device` com UUID, nome, usuário gerenciado opcional, `guardianId` e `isDemo`. As migrations versionadas criam esses modelos. A relação usa comportamento restritivo para exclusão e índice simples por `guardianId`; nomes não são identidade única. `prisma:generate` gera código ignorado pelo Git, sem alterar o banco. Comandos e execução estão em [Backend](api.md).
+   ```bash
+   npm run prisma:migrate:dev -- --name <nome> --create-only
+   ```
 
-### Objetos SQL programáveis
+   No Docker, prefixe com `docker compose run --rm backend`; o SQL fica no host.
+4. Revise `prisma/migrations/<data_nome>/migration.sql` e versione-o com o schema.
+5. Aplique com `npm run prisma:migrate:deploy` e gere o client. No Docker, `docker compose restart backend` faz os dois.
 
-A migration `20261109190000_academic_sql_objects` instala os quatro objetos. O SQL planejado separado foi removido para manter uma única fonte versionada. Não usa `DELIMITER`, que é um comando do cliente MySQL, não do servidor.
+Se o Prisma detectar drift e pedir reset do banco da aplicação, interrompa e investigue. Nunca use o banco principal como shadow.
 
-| Objeto | Uso efetivo |
+### Seed de dispositivos
+
+Comandos no [guia de instalação](../setup.md#3b-alternativa-mysql-e-backend-no-docker).
+
+- **Requisitos:** `NODE_ENV=development`, migrations aplicadas e `DEV_GUARDIAN_EMAIL` de uma conta existente.
+- **Resultado:** dois computadores fictícios com `isDemo: true` e `guardianId` do responsável, sem `AgentIdentity` nem `DeviceAssociation`.
+- **Repetição:** não duplica nem atualiza os computadores existentes, e não cria responsáveis.
+
+## Contrato de persistência do pareamento
+
+- **Segredos:** token e credencial são guardados só como hash SHA-256. O token vale cinco minutos e a validação não estende o prazo.
+- **Alvo da sessão:** um computador existente (`deviceId`) ou um autorregistro (os quatro campos `registration*`). A CHECK `PairingSession_target_check` exige exatamente um.
+- **Um vínculo ativo por computador:** índice único em `activeDeviceId`, que fica `NULL` na revogação.
+- **Consistência do vínculo:** a CHECK `DeviceAssociation_active_state_check` liga `activeDeviceId` a `revokedAt`.
+- **CHECKs:** as duas existem só no SQL versionado; não as remova em novas migrations.
+- **Exclusão:** sessões, vínculos e comandos usam `RESTRICT` na referência a `Device`. Excluir um computador exige removê-los antes.
+- **Concorrência:** criar sessão, consumir e revogar bloqueiam a linha de `Device`. No autorregistro, o consumo bloqueia a linha da sessão, porque o computador só nasce ali.
+- **Consumo:** revalida token e identidade após o bloqueio e grava consumo e vínculo na mesma transação; no autorregistro, também `Device` e `AgentIdentity`. Uma falha desfaz tudo.
+- **Revogação:** retira o responsável atual e revoga as sessões pendentes.
+
+## Objetos SQL programáveis
+
+Criados na migration `20261109190000_academic_sql_objects`. A view é recriada em `20261118180000_agent_presence`.
+
+| Objeto | Uso |
 | --- | --- |
-| `fn_pairing_session_status` | `PairingService` calcula estado do token com precedência revogado → consumido → expirado → pendente; o instante é argumento explícito, tornando a função determinística |
-| `vw_device_overview` | `DevicesService` lista os PCs filtrando pelo responsável autenticado; reúne vínculo atual e último contato (heartbeat do simulado em `SimulationState`; Agent real em `AgentIdentity.lastSeenAt`, só com vínculo ativo), sem expor hashes ou credenciais |
-| `sp_revoke_device_association` | Revogação pelo responsável e pelo Agent, após autorização no service; invalida vínculo/sessões, cancela comandos pendentes e torna comandos em execução incertos |
-| `trg_pairing_session_keep_consumed` | Rejeita alterações de data/responsável de consumo após um token ter sido consumido, incluindo tentativas de reabri-lo |
+| `fn_pairing_session_status` | Estado do token, nesta precedência: revogado, consumido, expirado, pendente. Recebe o instante como argumento, o que a torna determinística. |
+| `vw_device_overview` | Listagem de computadores com vínculo atual e último contato, sem hashes nem credenciais. |
+| `sp_revoke_device_association` | Revogação pelo responsável ou pelo Agent: encerra vínculo e sessões, cancela comandos pendentes e marca os em execução como `unknown`. |
+| `trg_pairing_session_keep_consumed` | Recusa mudar a data ou o responsável de um token já consumido. |
 
-A procedure recebe o computador e o vínculo já autorizado, bloqueia a linha de `Device` e sinaliza associação inválida com `SIGNAL SQLSTATE '45000'`. Participa da transação `READ COMMITTED` aberta por `PairingService`: não inicia nem confirma uma transação própria. Exceções propagam ao Prisma, que desfaz todas as alterações; a API preserva 404 para associação não autorizada e 503 para falha operacional. O teste injeta erro depois de atualizações parciais e verifica rollback de comandos, vínculo, dispositivo e sessão.
+- **Último contato na view:** `SimulationState.lastSeenAt` no computador demonstrativo e `AgentIdentity.lastSeenAt` no real com vínculo ativo. Sem identidade válida, é nulo.
+- **Autorização:** o service autoriza antes de chamar a procedure, que bloqueia `Device` e recusa vínculo inválido com `SIGNAL SQLSTATE '45000'`.
+- **Transação:** a procedure participa da transação de `PairingService` e não abre outra. Um erro desfaz tudo; a API responde `404` para vínculo não autorizado e `503` para falha operacional.
+- **Permissões:** função, view e procedure usam `SQL SECURITY INVOKER`. A conta da API precisa de `SELECT`, `EXECUTE` e das permissões usadas pela procedure; a de migrations, das de criação.
+- **Binlog:** o Compose habilita `log_bin_trust_function_creators=ON`, que permite criar função e trigger sem `SUPER`. Em outro servidor, o administrador prepara isso antes do `migrate deploy`; sem a preparação, ocorre o erro 1419.
 
-Função, view e procedure usam `SQL SECURITY INVOKER`. A conta de migrations precisa de permissões de criação e a conta que executa a API precisa de SELECT/EXECUTE e das permissões usadas pela procedure. O Compose de desenvolvimento/testes habilita `log_bin_trust_function_creators=ON` para permitir criação de função/trigger pelo usuário do banco sem conceder `SUPER`. Isso vale para o servidor de desenvolvimento; em MySQL administrado externamente, o administrador deve preparar os privilégios/configuração antes de `migrate deploy` (erro 1419 com binlog ativo sem a preparação). A configuração não altera as senhas de volumes existentes.
+Os testes desses objetos rodam em banco exclusivo ([Testes](../testing/test-suite.md)). Referências: [stored programs](https://dev.mysql.com/doc/refman/8.4/en/stored-programs-defining.html) e [SQL parametrizado no Prisma 7](https://www.prisma.io/docs/orm/v7/prisma-client/using-raw-sql/raw-queries).
 
-`backend/test/sql-objects.mysql-test.mjs` cobre estados/limite de expiração, imutabilidade do consumo, autorização e efeitos da revogação e presença da view; o rollback fica em `sql-rollback.mysql-serial-test.mjs`, executado à parte por criar um trigger temporário. A suíte existente cobre consumo concorrente e isolamento entre responsáveis. Execute em banco exclusivo conforme [Testes](../testing/test-suite.md); não é necessário alterar o schema Prisma para objetos SQL não expressáveis nele. [Stored programs MySQL 8.4](https://dev.mysql.com/doc/refman/8.4/en/stored-programs-defining.html) e [SQL parametrizado no Prisma 7](https://www.prisma.io/docs/orm/v7/prisma-client/using-raw-sql/raw-queries).
+## Inventário e pedidos persistidos
 
-### Inventário e pedidos persistidos
+- **Ingestão:** `PUT /agent/reports` grava inventário, pedidos, `AgentReport` e marcadores na mesma transação.
+- **Inventário:** cada relatório substitui o anterior. O UUID é preservado para o mesmo `sourceId`, porque `applicationRules` o referencia.
+- **Bloqueio:** `blockable` (padrão `true`) e `executable` (caminho ou `NULL`) agrupam apps bloqueados juntos ([protocolo](../lux/agent-protocol.md#relatório-enviado)).
+- **Pedidos:** estado `PENDING`, `APPROVED` ou `DENIED`; um novo relatório do Agent não altera a decisão.
+- **Marcadores:** `applicationsReportedAt` e `installationRequestsReportedAt`, em `Device`, distinguem relatório ausente de relatório vazio.
+- **Exclusão:** inventário, pedidos e recibos são removidos em cascata com o computador; revogar o vínculo não os apaga.
 
-`InstalledApplication` guarda UUID, computador, `sourceId` estável, nome, categoria, o valor reportado de `allowed` e, desde `20261118120000_installed_application_blockable`, `blockable` (padrão `true`) e `executable` (caminho do executável ou `NULL`), que agrupam apps bloqueados juntos ([protocolo](../lux/agent-protocol.md#relatório-enviado)). `InstallationRequest` guarda UUID, computador, `sourceId` estável, aplicativo solicitado, solicitante, data UTC, faixa etária e estado `PENDING`, `APPROVED` ou `DENIED`. A migration `20261104200000_agent_report_idempotency` cria unicidade por dispositivo e `sourceId`, além de `AgentReport`, que registra `reportId`, hash do conteúdo, horário de coleta, horário de recebimento e contagens. Ambos pertencem a `Device` e são removidos em cascata com o computador; revogar vínculo não apaga esses registros. Um novo relatório preserva o UUID de `InstalledApplication` para o mesmo `sourceId`, porque `applicationRules` das configurações referencia esse UUID.
+As consultas estão em [Backend](api.md#consultas-de-aplicativos-e-pedidos-de-instalação).
 
-Os marcadores opcionais `Device.applicationsReportedAt` e `Device.installationRequestsReportedAt` distinguem relatório ausente de relatório vazio. A ingestão autenticada em `PUT /agent/reports` atualiza inventário, pedidos, `AgentReport` e marcadores atomicamente. Não representam presença online ou aplicação confirmada de restrições. Os contratos de leitura estão em [Backend](api.md#consultas-de-aplicativos-e-pedidos-de-instalação).
+## Persistência de comandos
 
-Para **aplicar migrations existentes**, use `npm run prisma:migrate:deploy` em `backend/` ou a inicialização automática do Compose. Esse comando não cria migrations nem exige shadow database.
+- **Histórico:** `AgentCommand` referencia computador, vínculo e identidade com `RESTRICT`.
+- **Concorrência:** criação, reserva, resultado e revogação bloqueiam a mesma linha de `Device`. Comandos, pareamento e relatórios usam `READ COMMITTED`, o que evita deadlocks de gap locks entre computadores.
+- **Expiração e timeout:** calculados na leitura, sem cron. A revogação grava o cancelamento ou a incerteza.
 
-Para **criar uma nova migration**, altere o schema intencionalmente e use um banco exclusivo de desenvolvimento. O Prisma precisa criar/remover bancos temporários de comparação (shadow databases). A conta padrão do Compose só tem permissões no banco da aplicação. A preparação abaixo é opcional, feita por um administrador apenas para quem desenvolve migrations; não é necessária para executar a API.
+Os estados estão no [protocolo](../lux/agent-protocol.md#persistência-e-estados).
 
-Com MySQL local, execute como administrador:
+## Estado demonstrativo e presença
 
-```sql
-GRANT CREATE, ALTER, DROP, INDEX, REFERENCES ON `prisma_migrate_shadow_db%`.* TO 'piplup_app'@'localhost';
-```
-
-No MySQL do Compose, entre com `docker compose exec mysql mysql -u root -p`, informe a senha administrativa de `.env` e aplique o mesmo grant à conta criada pela imagem, `'piplup_app'@'%'`. Ajuste o nome se alterou `MYSQL_USER`. Essas permissões se limitam aos bancos temporários com esse prefixo; não conceda privilégios globais nem guarde dados reais nesses bancos. Confira `SHOW VARIABLES LIKE 'partial_revokes';`: o grant por padrão requer valor `OFF`. Em servidores com `partial_revokes=ON` ou restrições administradas, peça uma configuração específica de shadow database ao administrador antes de usar `migrate dev`; a configuração atual do projeto utiliza criação automática.
-
-Depois, em `backend/`, gere o SQL sem aplicá-lo imediatamente:
-
-```bash
-npm run prisma:migrate:dev -- --name <nome> --create-only
-```
-
-Revise `prisma/migrations/<data_nome>/migration.sql`, versione a migration junto ao schema e aplique com `npm run prisma:migrate:deploy`; atualize o client com `npm run prisma:generate`. No Docker, a criação pode ser executada com `docker compose run --rm backend npm run prisma:migrate:dev -- --name <nome> --create-only`; o mount de `prisma` preserva o SQL no host. Após revisar, `docker compose restart backend` aplica a pendência e gera o client.
-
-O Prisma reinicializa somente os bancos shadow temporários nesse fluxo. Se detectar drift e pedir reset do banco da aplicação, interrompa e investigue; não aceite para contornar o erro. Nunca configure o banco principal como shadow. As permissões seguem a [documentação Prisma 7](https://www.prisma.io/docs/orm/v7/prisma-migrate/understanding-prisma-migrate/shadow-database), incluindo a limitação de padrões de nome no MySQL.
-
-Recursos SQL não expressos no schema deverão ser mantidos em SQL versionado nas migrations reais; evite alterações manuais sem histórico. Transações e tratamento de erros devem acompanhar os casos de uso que precisarem de atomicidade e distinguir falhas de validação, conflito e indisponibilidade.
-
-O seed de dispositivos de desenvolvimento requer `DEV_GUARDIAN_EMAIL` de uma conta existente e cria registros fictícios com `isDemo=true`. Com `NODE_ENV=development` na `.env` da raiz, execute `npm run prisma:seed:devices` após as migrations e antes do servidor em watch, ou `docker compose run --rm backend npm run prisma:seed:devices`. Ele não cria responsáveis nem atualiza registros existentes. Esses registros legados não recebem identidade de Agent ou associação real automaticamente. Contas gerenciadas e configurações parentais ainda dependem da validação Linux.
-
-## Persistência de comandos diagnósticos
-
-`AgentCommand` foi acrescentado pela migration `20261026035355_agent_ping_commands`, gerada pelo Prisma e validada apenas em banco descartável nesta entrega. Mantém dispositivo/vínculo original, intenção, prazos, reserva vinculada à identidade e resultado. As unicidades são `(associationId, requestId)` e `(deviceId, claimId)`; relações históricas usam FKs restritivas. A CHECK de associação ativa anterior permanece.
-
-Criação, reserva, resultado e revogação bloqueiam a mesma linha de `Device`. Essas transações e as de pareamento usam `READ COMMITTED`: a ordenação por dispositivo vem do `FOR UPDATE`, evitando deadlocks de gap locks entre computadores distintos. Expiração e timeout são estados efetivos calculados na leitura, sem cron; revogação materializa cancelamento/incerteza. [Semântica dos estados](../lux/agent-protocol.md#persistência-e-estados). Revise o SQL antes de atualizar bancos persistentes; atualizar o backend exige schema e Prisma Client correspondentes.
-
-## Estado demonstrativo
-
-A migration `20261025120000_simulation_state` adiciona somente `SimulationState`, ligada a `DeviceAssociation`, com configurações JSON, revisão desejada e confirmação simulada. Novo vínculo começa sem o estado do anterior. Inventário e pedidos reutilizam as tabelas existentes. Aplique com `prisma:migrate:deploy` e regenere o client; ver [contrato da simulação](../simulated/client.md#contrato-da-simulação).
-
-A migration aditiva `20261025160000_simulation_presence` inclui `SimulationState.lastSeenAt` opcional. Heartbeat/relatório autenticado do próprio client renova o horário no vínculo ativo; consultas do responsável não o alteram. Vínculos novos não herdam presença ou configurações anteriores.
-
-A migration `20261118180000_agent_presence` inclui `AgentIdentity.lastSeenAt` opcional, renovado pelo guard do Agent real (no máximo a cada 10 s), e recria `vw_device_overview` para usá-lo em dispositivos não demo. Identidade revogada ou nova credencial começam sem presença.
+- **Simulação:** `SimulationState` pertence ao vínculo, então um novo vínculo começa sem configurações nem presença do anterior ([contrato](../simulated/client.md#contrato-da-simulação)).
+- **Presença simulada:** heartbeat ou relatório do client renova `SimulationState.lastSeenAt`.
+- **Presença do Agent real:** o guard renova `AgentIdentity.lastSeenAt`, no máximo a cada 10 s ([Backend](api.md#presença-do-agent-real)). Uma nova identidade começa sem presença.

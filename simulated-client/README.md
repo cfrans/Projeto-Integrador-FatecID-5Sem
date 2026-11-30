@@ -1,4 +1,4 @@
-# piplup · Client simulado
+# PIPLUP · Client simulado
 
 Programa local Node.js para cadastrar um computador demonstrativo, mostrar o QR de pareamento e refletir as configurações recebidas do app pela API. Não altera o sistema operacional.
 

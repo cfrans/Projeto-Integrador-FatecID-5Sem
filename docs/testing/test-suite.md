@@ -9,19 +9,27 @@
 | Banco e API reais | Node test runner, `backend/test/*.mysql-test.mjs` e `*.mysql-serial-test.mjs` (à parte) | Migrations, autenticação, isolamento, concorrência, relatórios, comandos e objetos SQL em MySQL 8.4 |
 | Mobile | `mobile/scripts/api.test.mjs` | Contratos, seleção, traduções, temas, armazenamento, prazos locais, perfis e falhas |
 | Client | `simulated-client/test/` | Cadastro, identidade, sincronização, pedidos e integração com serviços mobile/API/MySQL |
-| Interface web | Cypress 16.2.1, `e2e/cypress/e2e/mvp.cy.js` | Login/erro, restrições pendentes e confirmadas, recusa de instalação, falha de rede e revogação |
+| Lux Agent | `unittest`, `lux-agent/tests/` | Conexão HTTPS, consulta, comandos, diário, relatórios, pareamento, janela e filtro de aplicativos |
+| Interface web | Cypress 16.2.1, `e2e/cypress/e2e/mvp.cy.js` | Os cinco cenários abaixo |
 
-Cypress testa a **versão web do mesmo aplicativo Expo**, servida a partir de uma exportação de produção, com NestJS/MySQL e o client simulado reais. O pareamento é preparado por chamadas reais à API nos fixtures; a leitura da câmera não é automatizada. Somente o cenário de indisponibilidade intercepta uma requisição para induzir falha. Não há respostas de sucesso falsas substituindo a integração.
+O Cypress testa a **versão web do mesmo aplicativo Expo**, exportada para produção, com NestJS, MySQL e client simulado reais:
 
-Os casos usam contas e PCs aleatórios, separados por teste, e removem apenas seus fixtures. A suíte exige `NODE_ENV=test`, banco terminado em `_test` e execução no container de testes. Não execute testes MySQL contra o banco de uso diário.
+| Caso de uso | Cenário |
+| --- | --- |
+| UC01 | Credenciais incorretas são rejeitadas e uma nova tentativa é permitida |
+| UC04/UC05 | Restrições confirmadas somente depois da resposta do simulador |
+| UC06 | Pedido de instalação do client simulado recebido e recusado |
+| UC05 | Falha de rede não confirma a alteração nem encerra a sessão |
+| UC03 | Revogação retira o PC da lista do responsável |
 
-Câmera, permissões, armazenamento nativo, acessibilidade e navegação Android/iOS continuam no [roteiro em aparelho](../mobile/app.md#validação-manual-no-celular). Cypress não comprova políticas no Lux nem substitui testes nativos. [Limites oficiais](https://docs.cypress.io/app/references/trade-offs).
+- **Preparação:** o pareamento é feito por chamadas reais à API. Só o cenário de falha de rede intercepta uma requisição.
+- **Isolamento:** cada teste usa conta e PC próprios e remove apenas os seus dados.
+- **Proteção:** a suíte exige `NODE_ENV=test`, banco terminado em `_test` e execução no container de testes. Não execute testes MySQL contra o banco de uso diário.
+- **Fora do Cypress:** câmera, permissões, armazenamento nativo, acessibilidade e navegação Android/iOS estão no [roteiro em aparelho](mobile-manual.md). As políticas no Lux estão em [Validação](validation.md).
 
 ## Execução completa em Docker
 
-Use Docker já instalado e em execução. A imagem de testes contém Node, Cypress e navegador; as instalações npm e a execução acontecem dentro do container. Não é necessário instalar Cypress ou abrir navegador no host. O primeiro build baixa a imagem e dependências.
-
-Crie um arquivo privado **fora do repositório**, com credenciais exclusivas de teste:
+Com o Docker em execução, crie um arquivo privado **fora do repositório**, com credenciais exclusivas de teste:
 
 ```dotenv
 MYSQL_DATABASE=piplup_academic_test
@@ -36,24 +44,33 @@ Na raiz, substitua o caminho do arquivo:
 docker compose -p piplup-tests --env-file /caminho/privado/test.env -f docker-compose.test.yml run --build --rm tests
 ```
 
-O Compose usa MySQL 8.4 em `tmpfs`, sem publicar portas nem reutilizar o volume do desenvolvimento. A suíte gera Prisma, aplica migrations, compila a API, executa os testes MySQL e a integração do client, exporta o mobile web e executa Cypress em modo headless. Os passos são sequenciais: compilar novamente enquanto outra suíte usa `backend/dist` pode invalidar seus imports.
+A imagem contém Node, Cypress e navegador. O MySQL 8.4 roda em `tmpfs`, sem publicar portas e separado do volume de desenvolvimento. A suíte executa, em sequência:
 
-`PIPLUP_TEST_BROWSER` seleciona o navegador disponível na imagem. O padrão é Electron; pode ser alterado para Firefox no arquivo privado. A [imagem oficial](https://github.com/cypress-io/cypress-docker-images/tree/master/included) fornece os executáveis dentro do container.
+1. Gera o Prisma, aplica as migrations e compila a API.
+2. Roda os `*.mysql-test.mjs` do backend e a integração do client.
+3. Exporta o mobile web e executa o Cypress em modo headless.
 
-Depois de conferir os resultados, remova os containers **somente desse projeto de testes**:
+`PIPLUP_TEST_BROWSER`, no arquivo privado, seleciona o navegador; o padrão é Electron.
+
+Depois de conferir os resultados, remova os containers do projeto de testes, o que descarta o banco em memória:
 
 ```bash
 docker compose -p piplup-tests --env-file /caminho/privado/test.env -f docker-compose.test.yml down
 ```
 
-Ao remover o container MySQL, o banco em memória é descartado. Nenhum comando acima remove o volume `mysql_data` do desenvolvimento.
+## Execução fora do Docker
+
+A suíte em Docker não inclui:
+
+- **Backend:** unitários, HTTP e o teste de rollback (`*.mysql-serial-test.mjs`), em [Backend](../backend/api.md#verificações).
+- **Mobile:** testes de contrato, em [Mobile](../mobile/app.md#verificações-e-builds).
+- **Client:** unitários, em [Client](../simulated/client.md#verificações).
+- **Lux Agent:** `python3 -B -m unittest discover -s tests`, em `lux-agent/`.
+
+Lint e typecheck ficam nos mesmos documentos. Não execute suítes de integração em paralelo com processos que recompilam `backend/dist`.
 
 ## Evidências
 
-Cypress gera relatório JUnit em `e2e/results/` e captura de tela quando um cenário falha, em `e2e/cypress/screenshots/`. Esses artefatos são ignorados pelo Git. As credenciais dos fixtures são temporárias e os comandos de digitação não as registram no Command Log. As saídas Node dos testes de integração informam casos aprovados/falhos no terminal.
-
-Um arquivo de teste existente não é evidência de aprovação. Ao registrar uma execução, informe data, commit/diff, ferramenta, ambiente, quantidade de casos, falhas e limitações. A validação final precisa corresponder aos arquivos atuais, após todas as correções.
-
-Os comandos individuais de lint/typecheck/unitários continuam em [Backend](../backend/api.md#verificações), [Mobile](../mobile/app.md#configuração-e-verificações) e [Client](../simulated/client.md#verificações). Não execute suites de integração em paralelo com processos que recompilam a mesma saída.
-
-A última execução completa registrada está em [Validação](validation.md); ao repetir, substitua aquela linha.
+- **Cypress:** relatório JUnit em `e2e/results/` e captura de tela das falhas em `e2e/cypress/screenshots/`, ignorados pelo Git. A digitação das credenciais não aparece no Command Log.
+- **Testes Node:** casos aprovados e falhos no terminal.
+- **Última execução:** registrada em [Validação](validation.md).

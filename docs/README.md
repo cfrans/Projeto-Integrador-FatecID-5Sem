@@ -1,9 +1,10 @@
 # Documentação
 
-Para instalar e rodar o projeto, comece pelo [README da raiz](../README.md). O estado de cada etapa fica só em [Arquitetura → etapas](architecture/overview.md#etapas-de-implementação); os demais documentos não o repetem.
+Para instalar e rodar, comece pelo [README da raiz](../README.md#como-executar) ou pelo [guia completo](setup.md). O estado das etapas está em [Arquitetura](architecture/overview.md#etapas-de-implementação).
 
 | Quero… | Leia |
 | --- | --- |
+| Instalar, executar e resolver problemas do ambiente | [setup.md](setup.md) |
 | Entender o produto, o escopo e o que está fora | [product/overview.md](product/overview.md) |
 | Ver o padrão visual e o protótipo | [product/design.md](product/design.md) |
 | Consultar casos de uso, backlog e metodologia da disciplina | [product/engenharia-de-software-iii.md](product/engenharia-de-software-iii.md) |
@@ -17,6 +18,7 @@ Para instalar e rodar o projeto, comece pelo [README da raiz](../README.md). O e
 | Montar HTTPS de desenvolvimento para o Agent | [lux/https-development.md](lux/https-development.md) |
 | Demonstrar sem o Lux (plano B) | [simulated/client.md](simulated/client.md) |
 | Rodar a suíte de testes (Cypress/API/MySQL em Docker) | [testing/test-suite.md](testing/test-suite.md) |
+| Conferir o app em um celular | [testing/mobile-manual.md](testing/mobile-manual.md) |
 | Saber o que já foi validado e quando | [testing/validation.md](testing/validation.md) |
 
 O código do Agent e seus comandos de instalação estão em [lux-agent/README.md](../lux-agent/README.md).
